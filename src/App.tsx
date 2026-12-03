@@ -1,6 +1,17 @@
+import { rolePages } from "./auth/rolePages";
 import { useEffect, useState } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import "./App.css";
+import { useAuth } from "./auth/useAuth";
+import { AuthPage, RoleGuard } from "./auth/AuthPages";
+import { ParticipantApp } from "./participant/ParticipantApp";
+import { ReviewerApp } from "./reviews/ReviewerApp";
+import { OrganizerApp } from "./admin/OrganizerApp";
+import {
+  readPublicOverrides,
+  readPublicReports,
+  type PublicReport,
+} from "./submissions/demoSharedState";
 
 type Section = "Информатика" | "Инженерия" | "Экономика" | "Экология";
 type Report = {
@@ -10,6 +21,7 @@ type Report = {
   authors: string;
   affiliation: string;
   abstract: string;
+  submissionId?: string;
 };
 
 const sections: { title: Section; description: string }[] = [
@@ -42,6 +54,7 @@ const reports: Report[] = [
   },
   {
     id: 2,
+    submissionId: "demo-accepted",
     section: "Информатика",
     title: "Умное расписание занятий на основе пожеланий студентов",
     authors: "Иван Иванов",
@@ -70,6 +83,7 @@ const reports: Report[] = [
 ];
 
 function Header({ active }: { active?: string }) {
+  const { user, logout } = useAuth();
   return (
     <header className="header container">
       <Link className="logo" to="/">
@@ -84,12 +98,25 @@ function Header({ active }: { active?: string }) {
         </Link>
       </nav>
       <div className="header-actions">
-        <Link className="button outline" to="/login">
-          Войти
-        </Link>
-        <Link className="button primary" to="/login">
-          Подать тезисы
-        </Link>
+        {user ? (
+          <>
+            <Link className="button primary" to={rolePages[user.role].path}>
+              {rolePages[user.role].title}
+            </Link>
+            <button className="button outline" onClick={logout}>
+              Выйти
+            </button>
+          </>
+        ) : (
+          <>
+            <Link className="button outline" to="/login">
+              Войти
+            </Link>
+            <Link className="button primary" to="/login">
+              Подать тезисы
+            </Link>
+          </>
+        )}
       </div>
     </header>
   );
@@ -328,7 +355,34 @@ function Registry() {
   const [query, setQuery] = useState("");
   const [section, setSection] = useState<Section | "Все секции">("Все секции");
   const [expanded, setExpanded] = useState<number | null>(1);
-  const filtered = reports.filter(
+  const [dynamicReports, setDynamicReports] = useState<PublicReport[]>(() =>
+    readPublicReports(),
+  );
+  const [overriddenIds, setOverriddenIds] = useState<string[]>(() =>
+    readPublicOverrides(),
+  );
+  useEffect(() => {
+    const refresh = () => {
+      setDynamicReports(readPublicReports());
+      setOverriddenIds(readPublicOverrides());
+    };
+    window.addEventListener("conference-demo-state-changed", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("conference-demo-state-changed", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  const visibleReports: Report[] = [
+    ...reports.filter(
+      (report) =>
+        (!report.submissionId ||
+          !overriddenIds.includes(report.submissionId)) &&
+        !dynamicReports.some((entry) => entry.title === report.title),
+    ),
+    ...dynamicReports,
+  ];
+  const filtered = visibleReports.filter(
     (r) =>
       (section === "Все секции" || r.section === section) &&
       (r.title + " " + r.authors)
@@ -349,7 +403,7 @@ function Registry() {
           <div>
             <h1>Принятые доклады</h1>
             <p>
-              Наука и технологии 2027 · {reports.length} работы после
+              Наука и технологии 2027 · {visibleReports.length} работы после
               рецензирования
             </p>
           </div>
@@ -370,7 +424,7 @@ function Registry() {
               className={section === "Все секции" ? "selected" : ""}
               onClick={() => setSection("Все секции")}
             >
-              Все секции <span>{reports.length}</span>
+              Все секции <span>{visibleReports.length}</span>
             </button>
             {sections.map((s) => (
               <button
@@ -380,7 +434,7 @@ function Registry() {
               >
                 {s.title}
                 <span>
-                  {reports.filter((r) => r.section === s.title).length}
+                  {visibleReports.filter((r) => r.section === s.title).length}
                 </span>
               </button>
             ))}
@@ -450,6 +504,7 @@ function ErrorPage({
   title: string;
   description: string;
 }) {
+  const { user } = useAuth();
   return (
     <>
       <div className="container error-header">
@@ -461,20 +516,14 @@ function ErrorPage({
         <span>{code}</span>
         <h1>{title}</h1>
         <p>{description}</p>
-        <Link className="button primary" to="/">
-          На главную
+        <Link
+          className="button primary"
+          to={code === "403" && user ? rolePages[user.role].path : "/"}
+        >
+          {code === "403" && user ? "В мой кабинет" : "На главную"}
         </Link>
       </main>
     </>
-  );
-}
-function ComingSoon() {
-  return (
-    <ErrorPage
-      code="○"
-      title="Вход в разработке"
-      description="Регистрация и личные кабинеты появятся на следующем этапе."
-    />
   );
 }
 export default function App() {
@@ -482,8 +531,35 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/reports" element={<Registry />} />
-      <Route path="/login" element={<ComingSoon />} />
-      <Route path="/register" element={<ComingSoon />} />
+      <Route path="/login" element={<AuthPage key="login" />} />
+      <Route
+        path="/register"
+        element={<AuthPage key="register" registration />}
+      />
+      <Route
+        path="/participant/*"
+        element={
+          <RoleGuard role="participant">
+            <ParticipantApp />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="/reviewer/*"
+        element={
+          <RoleGuard role="reviewer">
+            <ReviewerApp />
+          </RoleGuard>
+        }
+      />
+      <Route
+        path="/admin/*"
+        element={
+          <RoleGuard role="admin">
+            <OrganizerApp />
+          </RoleGuard>
+        }
+      />
       <Route
         path="/403"
         element={
