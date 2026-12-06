@@ -1,28 +1,17 @@
-import os
 from logging.config import fileConfig
 
 from sqlalchemy import create_engine, pool
-from sqlalchemy.engine import URL
 from alembic import context
-from dotenv import load_dotenv
 
-load_dotenv()
+from app.db import DATABASE_URL, Base
+from app import models  # noqa: F401  (регистрирует таблицы в Base.metadata)
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = None
-
-DATABASE_URL = URL.create(
-    drivername="postgresql+psycopg",
-    username=os.environ["DB_USER"],
-    password=os.environ["DB_PASSWORD"],
-    host=os.environ["DB_HOST"],
-    port=int(os.environ["DB_PORT"]),
-    database=os.environ["DB_NAME"],
-)
+target_metadata = Base.metadata
 
 
 def run_migrations_offline():
@@ -31,6 +20,7 @@ def run_migrations_offline():
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        compare_type=True,
     )
 
     with context.begin_transaction():
@@ -47,6 +37,7 @@ def run_migrations_online():
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            compare_type=True,
         )
 
         with context.begin_transaction():
