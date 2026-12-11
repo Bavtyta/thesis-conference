@@ -1,3 +1,14 @@
+x-backend-build: &backend-build
+  context: .
+  target: migrate
+
+x-db-environment: &db-environment
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:-thesis_conference}
+  DB_USER: ${DB_USER:-postgres}
+  DB_PASSWORD: &db-password ${DB_PASSWORD:-conference-local}
+
 services:
   web:
     build:
@@ -11,7 +22,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-thesis_conference}
       POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_PASSWORD: *db-password
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -21,18 +32,23 @@ services:
       retries: 20
 
   migrate:
-    build:
-      context: .
-      target: migrate
+    build: *backend-build
     depends_on:
       db:
         condition: service_healthy
+    environment: *db-environment
+
+  api:
+    build: *backend-build
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
-      DB_HOST: db
-      DB_PORT: "5432"
-      DB_NAME: ${DB_NAME:-thesis_conference}
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      <<: *db-environment
+      JWT_SECRET: ${JWT_SECRET:-}
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
 
 volumes:
   pgdata:

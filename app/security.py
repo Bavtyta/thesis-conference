@@ -1,10 +1,11 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from passlib.context import CryptContext
 
-SECRET_KEY = os.environ.get("JWT_SECRET", "dev-secret-change-me")
+SECRET_KEY = os.environ.get("JWT_SECRET") or secrets.token_urlsafe(32)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 
