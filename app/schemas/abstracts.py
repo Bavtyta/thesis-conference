@@ -1,0 +1,38 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AbstractData(BaseModel):
+    """Поля черновика: все необязательны, проверяются на полноту при подаче."""
+
+    section_id: int | None = None
+    title: str | None = Field(default=None, max_length=300)
+    authors: str | None = None
+    affiliation: str | None = Field(default=None, max_length=255)
+    annotation: str | None = Field(default=None, max_length=600)
+
+
+class AbstractResponse(AbstractData):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    uploader_id: int
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    submitted_at: datetime | None
+
+
+class VersionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    abstract_id: int
+    version_number: int
+    file_name: str
+    file_url: str
+    file_format: str
+    file_size: int
+    change_description: str | None
+    uploaded_at: datetime

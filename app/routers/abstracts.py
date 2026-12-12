@@ -1,0 +1,171 @@
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.deps import get_current_user, get_db, require_role
+from app.models import Abstract, AbstractVersion, Section, User
+from app.schemas.abstracts import AbstractData, AbstractResponse, VersionResponse
+
+router = APIRouter(prefix="/abstracts", tags=["abstracts"])
+require_author = require_role("participant")
+
+UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
+ALLOWED_FORMATS = {"pdf", "docx"}
+MAX_FILE_SIZE = 10 * 1024 * 1024
+REQUIRED_FOR_SUBMIT = ("title", "authors", "affiliation", "annotation", "section_id")
+
+
+def get_own_abstract(
+    db: Session, abstract_id: int, user: User, lock: bool = False
+) -> Abstract:
+    query = select(Abstract).where(
+        Abstract.id == abstract_id, Abstract.uploader_id == user.id
+    )
+    if lock:
+        query = query.with_for_update()
+    abstract = db.scalar(query)
+    if abstract is None:
+        raise HTTPException(404, "Заявка не найдена")
+    return abstract
+
+
+def get_own_draft(db: Session, abstract_id: int, user: User) -> Abstract:
+    abstract = get_own_abstract(db, abstract_id, user, lock=True)
+    if abstract.status != "draft":
+        raise HTTPException(409, "Изменять можно только черновик")
+    return abstract
+
+
+def check_section(db: Session, section_id: int | None) -> None:
+    if section_id is not None and db.get(Section, section_id) is None:
+        raise HTTPException(400, "Секция не найдена")
+
+
+@router.post("", response_model=AbstractResponse, status_code=201)
+def create_abstract(
+    data: AbstractData,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_author),
+):
+    check_section(db, data.section_id)
+    abstract = Abstract(uploader_id=user.id, **data.model_dump())
+    db.add(abstract)
+    db.commit()
+    db.refresh(abstract)
+    return abstract
+
+
+@router.get("", response_model=list[AbstractResponse])
+def list_abstracts(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    query = select(Abstract).where(Abstract.uploader_id == user.id).order_by(Abstract.id)
+    return db.scalars(query).all()
+
+
+@router.get("/{abstract_id}", response_model=AbstractResponse)
+def get_abstract(
+    abstract_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return get_own_abstract(db, abstract_id, user)
+
+
+@router.patch("/{abstract_id}", response_model=AbstractResponse)
+def update_abstract(
+    abstract_id: int,
+    data: AbstractData,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_author),
+):
+    abstract = get_own_draft(db, abstract_id, user)
+    changes = data.model_dump(exclude_unset=True)
+    check_section(db, changes.get("section_id"))
+    for field, value in changes.items():
+        setattr(abstract, field, value)
+    abstract.updated_at = func.now()
+    db.commit()
+    db.refresh(abstract)
+    return abstract
+
+
+@router.post("/{abstract_id}/submit", response_model=AbstractResponse)
+def submit_abstract(
+    abstract_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_author),
+):
+    abstract = get_own_draft(db, abstract_id, user)
+    missing = [
+        name
+        for name in REQUIRED_FOR_SUBMIT
+        if not str(getattr(abstract, name) or "").strip()
+    ]
+    if missing:
+        raise HTTPException(400, f"Не заполнены поля: {', '.join(missing)}")
+    abstract.status = "submitted"
+    abstract.submitted_at = func.now()
+    abstract.updated_at = func.now()
+    db.commit()
+    db.refresh(abstract)
+    return abstract
+
+
+@router.post("/{abstract_id}/versions", response_model=VersionResponse, status_code=201)
+def upload_version(
+    abstract_id: int,
+    file: UploadFile = File(...),
+    change_description: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_author),
+):
+    # Блокировка строки заявки не даёт двум загрузкам получить один номер версии
+    abstract = get_own_abstract(db, abstract_id, user, lock=True)
+    if abstract.status not in ("draft", "revision"):
+        raise HTTPException(409, "Загрузка доступна только для черновика или доработки")
+
+    original_name = Path(file.filename or "").name
+    file_format = Path(original_name).suffix.lower().lstrip(".")
+    if file_format not in ALLOWED_FORMATS:
+        raise HTTPException(400, "Допустимы только файлы .pdf и .docx")
+    if len(original_name) > 255:
+        raise HTTPException(400, "Слишком длинное имя файла")
+
+    content = file.file.read(MAX_FILE_SIZE + 1)
+    if not content:
+        raise HTTPException(400, "Файл пустой")
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(413, "Размер файла превышает 10 МБ")
+
+    last_number = db.scalar(
+        select(func.max(AbstractVersion.version_number)).where(
+            AbstractVersion.abstract_id == abstract.id
+        )
+    )
+    stored_name = f"{uuid.uuid4().hex}.{file_format}"
+    path = UPLOAD_DIR / stored_name
+    UPLOAD_DIR.mkdir(exist_ok=True)
+    path.write_bytes(content)
+
+    version = AbstractVersion(
+        abstract_id=abstract.id,
+        version_number=(last_number or 0) + 1,
+        file_name=original_name,
+        file_url=f"uploads/{stored_name}",
+        file_format=file_format,
+        file_size=len(content),
+        change_description=change_description,
+    )
+    db.add(version)
+    try:
+        db.commit()
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    db.refresh(version)
+    return version
