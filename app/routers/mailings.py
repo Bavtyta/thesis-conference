@@ -4,14 +4,14 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_db, require_role
 from app.mail import deliver
-from app.models import Abstract, Notification, User
+from app.models import Abstract, AbstractVersion, Notification, Review, User
 
-Status = Literal["draft", "submitted", "under_review", "revision", "accepted", "rejected"]
+Status = Literal["draft", "submitted", "under_review", "awaiting_decision", "revision", "accepted", "rejected"]
 router = APIRouter(prefix="/organizer/mailings", tags=["mailings"])
 organizer = require_role("organizer")
 
@@ -25,16 +25,29 @@ class MailingInput(FilterInput):
     message: str = Field(min_length=1, max_length=20000)
 
 
-def recipients(db: Session, statuses: list[str]) -> list[User]:
-    return list(db.scalars(
-        select(User).join(Abstract, Abstract.uploader_id == User.id)
-        .where(Abstract.status.in_(statuses)).distinct().order_by(User.id)
-    ).all())
+def recipients(db: Session, statuses: list[str]) -> list[tuple[int, str]]:
+    latest = select(AbstractVersion.id).where(AbstractVersion.abstract_id == Abstract.id).order_by(
+        AbstractVersion.version_number.desc()
+    ).limit(1).correlate(Abstract).scalar_subquery()
+    all_complete = and_(
+        exists(select(Review.id).where(Review.version_id == latest)),
+        ~exists(select(Review.id).where(Review.version_id == latest, Review.status != "completed")),
+    )
+    filters = [Abstract.status.in_(set(statuses) - {"under_review", "awaiting_decision"})]
+    if "awaiting_decision" in statuses:
+        filters.append(and_(Abstract.status == "under_review", all_complete))
+    if "under_review" in statuses:
+        filters.append(and_(Abstract.status == "under_review", ~all_complete))
+    address = func.lower(func.coalesce(Abstract.contact_email, User.email))
+    return [(user_id, email) for user_id, email in db.execute(
+        select(func.min(User.id), address).select_from(User).join(Abstract, Abstract.uploader_id == User.id)
+        .where(or_(*filters)).group_by(address).order_by(address)
+    )]
 
 
 @router.post("/preview")
 def preview(data: FilterInput, db: Session = Depends(get_db), user: User = Depends(organizer)):
-    return {"recipients": [item.email for item in recipients(db, data.status_filter)]}
+    return {"recipients": [email for _, email in recipients(db, data.status_filter)]}
 
 
 @router.post("", status_code=201)
@@ -45,12 +58,12 @@ def send(data: MailingInput, db: Session = Depends(get_db), user: User = Depends
     batch = uuid.uuid4()
     entries = [
         Notification(
-            user_id=target.id, sender_id=user.id, batch_id=batch,
-            recipient_email=target.email, subject=data.subject, message=data.message,
+            user_id=user_id, sender_id=user.id, batch_id=batch,
+            recipient_email=email, subject=data.subject, message=data.message,
             status_filter=",".join(sorted(set(data.status_filter))),
             delivery_status="pending",
         )
-        for target in targets
+        for user_id, email in targets
     ]
     db.add_all(entries)
     db.commit()

@@ -1,4 +1,4 @@
-import {
+﻿import {
   useEffect,
   useRef,
   useState,
@@ -16,19 +16,18 @@ import {
 } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { DEMO_CONFIG } from "../submissions/demoConfig";
-import { getSubmissionFile } from "../submissions/fileStore";
 import {
-  demoSubmissionsService,
-  formatDate,
-  statusLabel,
-} from "../submissions/demoSubmissionService";
+  fileLink,
+  getSubmissionFile,
+  sectionsApi,
+  submissionsApi,
+} from "../conferenceApi";
+import { formatDate, statusLabel } from "../submissions/demoSubmissionService";
 import type {
   Submission,
   SubmissionDraft,
   SubmissionStatus,
 } from "../submissions/model";
-
-const sections = ["Информатика", "Инженерия", "Экономика", "Экология"];
 
 function initials(name: string) {
   return name
@@ -92,7 +91,7 @@ function useParticipantSubmissions() {
     if (!user) return;
     setLoading(true);
     try {
-      setItems(await demoSubmissionsService.list(user.id));
+      setItems(await submissionsApi.list(user.id));
       setError("");
     } catch (reason) {
       setError(
@@ -108,7 +107,7 @@ function useParticipantSubmissions() {
   useEffect(() => {
     if (!participantId) return;
     let cancelled = false;
-    void demoSubmissionsService
+    void submissionsApi
       .list(participantId)
       .then((next) => {
         if (!cancelled) setItems(next);
@@ -284,7 +283,7 @@ function SubmissionDetail({
       return;
     setBusy(true);
     try {
-      await demoSubmissionsService.deleteDraft(user.id, item.id);
+      await submissionsApi.deleteDraft(user.id, item.id);
       onDeleted(item.id);
     } catch (reason) {
       setError(
@@ -441,7 +440,9 @@ function SubmissionDetail({
                   <h3 id="comments-title">Что нужно поправить</h3>
                   <span>Замечания к версии v{latestVersion?.number ?? 1}</span>
                 </div>
-                {item.deadline && <strong>Срок до {item.deadline}</strong>}
+                {item.deadline && (
+                  <strong>Срок до {formatDate(item.deadline)}</strong>
+                )}
               </div>
               <ul>
                 {(latestVersion?.comments.length
@@ -544,7 +545,6 @@ function SubmissionDetail({
 }
 
 function VersionFile({
-  userId,
   submissionId,
   version,
   fileName,
@@ -554,48 +554,15 @@ function VersionFile({
   version: number;
   fileName: string;
 }) {
-  const [available, setAvailable] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void getSubmissionFile(userId, submissionId, version)
-      .then((file) => {
-        if (active) setAvailable(Boolean(file));
-      })
-      .catch(() => {
-        if (active) setAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [userId, submissionId, version]);
-
-  async function download() {
-    const file = await getSubmissionFile(userId, submissionId, version);
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = fileName;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  return available ? (
-    <button
-      type="button"
+  return (
+    <a
       className="version-file version-file-download"
-      onClick={() => void download()}
+      href={fileLink(submissionId, version)}
     >
       ▤ Скачать {fileName}
-    </button>
-  ) : (
-    <span className="version-file">▤ {fileName}</span>
+    </a>
   );
 }
-
 function statusHeadline(status: SubmissionStatus) {
   return {
     draft: "Черновик",
@@ -715,7 +682,7 @@ function UploadVersionDialog({
     setBusy(true);
     setError("");
     try {
-      await demoSubmissionsService.addVersion(user.id, item.id, {
+      await submissionsApi.addVersion(user.id, item.id, {
         file,
         changeDescription,
       });
@@ -803,6 +770,13 @@ function SubmissionWizard() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [search] = useSearchParams();
+  const [error, setError] = useState("");
+  const [sections, setSections] = useState<string[]>([]);
+  useEffect(() => {
+    void sectionsApi()
+      .then((items) => setSections(items.map((item) => item.title)))
+      .catch((reason: Error) => setError(reason.message));
+  }, []);
   const [draftId] = useState(() => search.get("draft") ?? crypto.randomUUID());
   const requestedStep = Number(search.get("step"));
   const [step, setStep] = useState<1 | 2 | 3>(
@@ -821,7 +795,6 @@ function SubmissionWizard() {
   const [initialized, setInitialized] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [leaveDialog, setLeaveDialog] = useState(false);
   const [submitted, setSubmitted] = useState<Submission | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -831,7 +804,7 @@ function SubmissionWizard() {
     let cancelled = false;
     void (async () => {
       try {
-        const existing = await demoSubmissionsService.get(user.id, draftId);
+        const existing = await submissionsApi.get(user.id, draftId);
         if (!existing) {
           if (!cancelled) setInitialized(true);
           return;
@@ -913,7 +886,7 @@ function SubmissionWizard() {
     setBusy(true);
     setError("");
     try {
-      await demoSubmissionsService.saveDraft(participantId, currentDraft(step));
+      await submissionsApi.saveDraft(participantId, currentDraft(step));
       setDirty(false);
       navigate("/participant");
     } catch (reason) {
@@ -939,8 +912,8 @@ function SubmissionWizard() {
       setError("");
       try {
         const next = currentDraft(2);
-        await demoSubmissionsService.saveDraft(participantId, next);
-        setDraft(next);
+        const stored = await submissionsApi.saveDraft(participantId, next);
+        setDraft({ ...next, id: stored.id });
         setStep(2);
         setDirty(false);
       } catch (reason) {
@@ -973,8 +946,8 @@ function SubmissionWizard() {
       setError("");
       try {
         const next = currentDraft(3);
-        await demoSubmissionsService.saveDraft(participantId, next);
-        setDraft(next);
+        const stored = await submissionsApi.saveDraft(participantId, next);
+        setDraft({ ...next, id: stored.id });
         setStep(3);
         setDirty(false);
       } catch (reason) {
@@ -995,7 +968,7 @@ function SubmissionWizard() {
     setBusy(true);
     setError("");
     try {
-      const item = await demoSubmissionsService.submit(
+      const item = await submissionsApi.submit(
         participantId,
         currentDraft(3),
         file,

@@ -8,7 +8,7 @@ from app.models import Abstract, AbstractEvent
 TRANSITIONS = {
     "draft": {"submitted"},
     "submitted": {"under_review"},
-    "under_review": {"revision", "accepted", "rejected"},
+    "under_review": {"submitted", "revision", "accepted", "rejected"},
     "revision": {"submitted"},
     "accepted": set(),
     "rejected": set(),

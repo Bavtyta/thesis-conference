@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+﻿import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { demoReviewsService } from "./demoReviewsService";
+import { fileLink, reviewsApi } from "../conferenceApi";
 import type { ReviewAssignment, ReviewRecommendation } from "./model";
 
 const recommendationOptions: {
@@ -90,7 +90,7 @@ export function ReviewerApp() {
     const reviewerId = user?.id;
     if (!reviewerId) return;
     let active = true;
-    void demoReviewsService
+    void reviewsApi
       .list(reviewerId)
       .then((items) => {
         if (active) setAssignments(items);
@@ -113,11 +113,18 @@ export function ReviewerApp() {
 
   const visibleAssignments = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("ru");
-    return assignments.filter((item) =>
-      [item.number, item.title, item.section].some((value) =>
-        value.toLocaleLowerCase("ru").includes(normalized),
-      ),
-    );
+    return assignments
+      .filter((item) =>
+        [item.number, item.title, item.section].some((value) =>
+          value.toLocaleLowerCase("ru").includes(normalized),
+        ),
+      )
+      .sort(
+        (a, b) =>
+          Number(Boolean(a.review)) - Number(Boolean(b.review)) ||
+          Date.parse(a.dueAt) - Date.parse(b.dueAt) ||
+          b.version - a.version,
+      );
   }, [assignments, query]);
   const selected =
     visibleAssignments.find((item) => item.id === selectedId) ??
@@ -164,7 +171,9 @@ export function ReviewerApp() {
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
-              <p className="review-sort-note">Сначала ближайший срок</p>
+              <p className="review-sort-note">
+                Активные назначения по сроку проверки
+              </p>
               {visibleAssignments.length ? (
                 <div className="review-queue-list">
                   {visibleAssignments.map((item) => (
@@ -254,7 +263,9 @@ function ReviewWork({ assignment }: { assignment: ReviewAssignment }) {
           ▤
         </span>
         <div>
-          <strong>{assignment.fileName}</strong>
+          <a href={fileLink(assignment.submissionId, assignment.version)}>
+            {assignment.fileName}
+          </a>
           <span>Загружен {formatDue(assignment.uploadedAt)}</span>
         </div>
       </section>
@@ -320,14 +331,10 @@ function ReviewForm({
     setBusy(true);
     setError("");
     try {
-      const next = await demoReviewsService.saveDraft(
-        reviewerId,
-        assignment.id,
-        {
-          recommendation,
-          comments,
-        },
-      );
+      const next = await reviewsApi.saveDraft(reviewerId, assignment.id, {
+        recommendation,
+        comments,
+      });
       setSavedAt(next.draft?.updatedAt ?? "");
       onUpdated(next);
     } catch (reason) {
@@ -345,7 +352,7 @@ function ReviewForm({
     setBusy(true);
     setError("");
     try {
-      const next = await demoReviewsService.submit(reviewerId, assignment.id, {
+      const next = await reviewsApi.submit(reviewerId, assignment.id, {
         recommendation,
         comments,
       });
@@ -455,9 +462,6 @@ function ReviewForm({
               Отправить заключение
             </button>
           </div>
-          <p className="review-demo-note">
-            Демо-режим: заключение сохранится только в этом браузере.
-          </p>
         </form>
       )}
       {confirming && (

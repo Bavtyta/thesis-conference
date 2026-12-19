@@ -1,7 +1,20 @@
-import { useMemo, useState, type FormEvent } from "react";
+﻿import { useState, type FormEvent } from "react";
 import type { OrganizerSubmission } from "./model";
 import type { SubmissionStatus } from "../submissions/model";
-import { demoMailService, type Mail } from "./demoMailService";
+import { useQuery } from "@tanstack/react-query";
+import { apiJson, jsonBody } from "../api";
+
+type Mail = {
+  id: string;
+  created_at: string;
+  subject: string;
+  message: string;
+  type: "bulk" | "automatic";
+  recipients: string[];
+  delivery_status: "sent" | "pending" | "failed";
+  errors: string[];
+};
+const mailPath = "/organizer/mailings";
 
 const labels: Partial<Record<SubmissionStatus, string>> = {
   submitted: "Подана",
@@ -11,7 +24,7 @@ const labels: Partial<Record<SubmissionStatus, string>> = {
   accepted: "Приняты",
   rejected: "Отклонены",
 };
-const readMail = () => demoMailService.list();
+
 export function MailPage({ items }: { items: OrganizerSubmission[] }) {
   const [tab, setTab] = useState<"new" | "history">("new");
   const [selected, setSelected] = useState<SubmissionStatus[]>([]);
@@ -21,25 +34,30 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [history, setHistory] = useState<Mail[]>(() => {
-    try {
-      return readMail();
-    } catch {
-      return [];
-    }
-  });
-  const recipients = useMemo(
-    () =>
-      [
-        ...new Set(
-          items
-            .filter((item) => selected.includes(item.status))
-            .map((item) => item.contactEmail.trim().toLocaleLowerCase())
-            .filter(Boolean),
-        ),
-      ].sort(),
-    [items, selected],
+  const [sending, setSending] = useState(false);
+  const statusFilter = selected.map((status) =>
+    status === "in_review"
+      ? "under_review"
+      : status === "revision_required"
+        ? "revision"
+        : status,
   );
+  const preview = useQuery({
+    queryKey: ["mail-preview", statusFilter],
+    enabled: statusFilter.length > 0,
+    queryFn: () =>
+      apiJson<{ recipients: string[] }>(
+        mailPath + "/preview",
+        jsonBody("POST", { status_filter: statusFilter }),
+      ),
+  });
+  const journal = useQuery({
+    queryKey: ["mail-journal"],
+    enabled: tab === "history",
+    queryFn: () => apiJson<Mail[]>(mailPath),
+  });
+  const history = journal.data ?? [];
+  const recipients = preview.data?.recipients ?? [];
   function prepare(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -53,31 +71,41 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
     }
     setConfirm(true);
   }
-  function send() {
+  async function send() {
+    if (sending) return;
+    setSending(true);
+    setError("");
     try {
-      demoMailService.send(subject, body, recipients);
-      const next = readMail();
-      setHistory(next);
+      const result = await apiJson<{ sent: number; failed: number }>(
+        mailPath,
+        jsonBody("POST", {
+          status_filter: statusFilter,
+          subject: subject.trim(),
+          message: body.trim(),
+        }),
+      );
       setConfirm(false);
-      setMessage("Рассылка сохранена в журнале. Письма не отправлялись.");
+      setMessage(`Принято SMTP: ${result.sent}. Ошибок: ${result.failed}.`);
       setSubject("");
       setBody("");
       setSelected([]);
       setTab("history");
-    } catch {
-      setConfirm(false);
-      setError("Не удалось сохранить запись в журнале.");
+      void journal.refetch();
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Не удалось отправить рассылку.",
+      );
+    } finally {
+      setSending(false);
     }
   }
   return (
     <section className="mail-page">
       <div className="mail-heading">
         <h1>Рассылки</h1>
-        <span>Тестовая отправка</span>
       </div>
-      <p className="mail-mode">
-        Демонстрационный режим: письма не отправляются.
-      </p>
       <div className="mail-tabs">
         <button
           type="button"
@@ -88,21 +116,18 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
         </button>
         <button
           type="button"
-          onClick={() => {
-            try {
-              setHistory(readMail());
-              setTab("history");
-            } catch {
-              setError("Не удалось прочитать журнал писем.");
-            }
-          }}
+          onClick={() => setTab("history")}
           aria-pressed={tab === "history"}
         >
           Журнал писем
         </button>
       </div>
       {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      {(error || preview.error?.message || journal.error?.message) && (
+        <p role="alert">
+          {error || preview.error?.message || journal.error?.message}
+        </p>
+      )}
       {tab === "new" ? (
         <div className="mail-layout">
           <form onSubmit={prepare} className="mail-form">
@@ -156,7 +181,9 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
             </label>
             <div className="mail-actions">
               <strong>Получателей: {recipients.length}</strong>
-              <button type="submit">Отправить рассылку</button>
+              <button type="submit" disabled={preview.isFetching || sending}>
+                Отправить рассылку
+              </button>
             </div>
           </form>
           <aside className="mail-preview">
@@ -198,24 +225,34 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
                   )
                   .map((entry) => (
                     <tr key={entry.id}>
-                      <td>{new Date(entry.date).toLocaleString("ru-RU")}</td>
+                      <td>
+                        {new Date(entry.created_at).toLocaleString("ru-RU")}
+                      </td>
                       <td>
                         <details>
                           <summary>{entry.subject}</summary>
-                          <p style={{ whiteSpace: "pre-wrap" }}>{entry.body}</p>
+                          <p style={{ whiteSpace: "pre-wrap" }}>
+                            {entry.message}
+                          </p>
                         </details>
                       </td>
-                      <td>{entry.type}</td>
+                      <td>
+                        {entry.type === "bulk" ? "Рассылка" : "Автоматическое"}
+                      </td>
                       <td>{entry.recipients.length}</td>
                       <td>
                         <span
                           className={
-                            entry.status === "Ошибка"
+                            entry.delivery_status === "failed"
                               ? "mail-result error"
                               : "mail-result"
                           }
                         >
-                          {entry.status}
+                          {entry.delivery_status === "sent"
+                            ? "Принято SMTP"
+                            : entry.delivery_status === "pending"
+                              ? "Ожидает"
+                              : "Ошибка"}
                         </span>
                       </td>
                     </tr>
@@ -233,9 +270,6 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
                   : "В журнале пока нет записей."}
               </p>
             )}
-            <p className="mail-empty">
-              Письма не уходят наружу: это тестовая отправка.
-            </p>
           </div>
         </div>
       )}
@@ -248,16 +282,17 @@ export function MailPage({ items }: { items: OrganizerSubmission[] }) {
             className="mail-dialog"
           >
             <h2 id="mail-confirm-title">Подтвердить рассылку?</h2>
-            <p>
-              Получателей: {recipients.length}. Будет создана тестовая запись
-              без отправки писем.
-            </p>
+            <p>Получателей: {recipients.length}.</p>
             <strong>{subject}</strong>
             <p style={{ whiteSpace: "pre-wrap" }}>{body}</p>
             <button type="button" onClick={() => setConfirm(false)}>
               Вернуться
             </button>{" "}
-            <button type="button" onClick={send}>
+            <button
+              type="button"
+              onClick={() => void send()}
+              disabled={sending}
+            >
               Подтвердить
             </button>
           </div>

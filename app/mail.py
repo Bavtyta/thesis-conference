@@ -1,5 +1,6 @@
 import os
 import smtplib
+import ssl
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
@@ -16,11 +17,22 @@ def deliver(db: Session, notification: Notification) -> None:
         message["To"] = notification.recipient_email
         message["Subject"] = notification.subject
         message.set_content(notification.message)
-        with smtplib.SMTP(
+        security = os.getenv("SMTP_SECURITY", "none").lower()
+        if security not in {"none", "starttls", "ssl"}:
+            raise ValueError("Недопустимый режим SMTP_SECURITY")
+        context = ssl.create_default_context() if security != "none" else None
+        client = smtplib.SMTP_SSL if security == "ssl" else smtplib.SMTP
+        options = {"context": context} if security == "ssl" else {}
+        with client(
             os.getenv("SMTP_HOST", "localhost"),
             int(os.getenv("SMTP_PORT", "1025")),
             timeout=10,
+            **options,
         ) as smtp:
+            if security == "starttls":
+                smtp.starttls(context=context)
+            if username := os.getenv("SMTP_USER"):
+                smtp.login(username, os.getenv("SMTP_PASSWORD", ""))
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException, ValueError) as exc:
         notification.delivery_status = "failed"

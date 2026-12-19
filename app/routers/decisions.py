@@ -37,7 +37,7 @@ def detail(db: Session, abstract: Abstract) -> AbstractDetail:
                 decision=review.decision, comments=review.comments, reviewed_at=review.reviewed_at,
             ))
     return AbstractDetail(
-        **AbstractResponse.model_validate(abstract).model_dump(),
+        **AbstractResponse.model_validate(abstract).model_dump(exclude={"contact_email"}),
         section_title=abstract.section.title if abstract.section else None,
         owner_name=abstract.uploader.full_name, contact_email=abstract.contact_email or abstract.uploader.email,
         versions=[VersionDetail.model_validate(v) for v in abstract.versions],
