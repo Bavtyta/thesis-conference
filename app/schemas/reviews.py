@@ -31,3 +31,38 @@ class AssignmentResponse(BaseModel):
 class DirectoryEntry(BaseModel):
     id: int
     full_name: str
+
+
+class ReviewDraftInput(BaseModel):
+    decision: Decision | None = None
+    comments: str = Field(default="", max_length=20000)
+
+
+class ReviewSubmitInput(ReviewDraftInput):
+    decision: Decision
+
+
+class ReviewRecord(BaseModel):
+    version_number: int
+    decision: Decision
+    comments: list[str]
+    reviewed_at: datetime
+
+
+class ReviewQueueItem(BaseModel):
+    id: int
+    abstract_id: int
+    title: str
+    section: str
+    annotation: str
+    version_number: int
+    file_name: str
+    uploaded_at: datetime
+    change_description: str | None
+    due_at: datetime | None
+    status: str
+    draft_decision: Decision | None
+    draft_comments: str | None
+    draft_updated_at: datetime | None
+    review: ReviewRecord | None
+    previous_reviews: list[ReviewRecord]

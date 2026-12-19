@@ -146,6 +146,9 @@ class Review(Base):
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft_decision: Mapped[str | None] = mapped_column(String(20))
+    draft_comments: Mapped[str | None] = mapped_column(Text)
+    draft_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     version: Mapped[AbstractVersion] = relationship(back_populates="reviews")
     reviewer: Mapped[User] = relationship(foreign_keys=[reviewer_id])
