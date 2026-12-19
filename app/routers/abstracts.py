@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, require_role
 from app.models import Abstract, AbstractEvent, AbstractVersion, Section, User
-from app.schemas.abstracts import AbstractData, AbstractResponse, EventResponse, VersionResponse
+from app.schemas.abstracts import AbstractData, AbstractResponse, EventResponse, VersionDetail, VersionResponse
 from app.submission_workflow import record_event, transition
 
 router = APIRouter(prefix="/abstracts", tags=["abstracts"])
@@ -46,6 +46,16 @@ def check_section(db: Session, section_id: int | None) -> None:
         raise HTTPException(400, "Секция не найдена")
 
 
+def submission_fields(data: AbstractData, partial: bool = False) -> dict:
+    fields = data.model_dump(exclude_unset=partial)
+    if "authors_data" in fields and fields["authors_data"] is not None:
+        fields["authors"] = ", ".join(item["name"] for item in fields["authors_data"])
+        fields["affiliation"] = ", ".join(dict.fromkeys(
+            item["organization"] for item in fields["authors_data"]
+        ))[:255]
+    return fields
+
+
 @router.post("", response_model=AbstractResponse, status_code=201)
 def create_abstract(
     data: AbstractData,
@@ -53,7 +63,7 @@ def create_abstract(
     user: User = Depends(require_author),
 ):
     check_section(db, data.section_id)
-    abstract = Abstract(uploader_id=user.id, **data.model_dump())
+    abstract = Abstract(uploader_id=user.id, **submission_fields(data))
     db.add(abstract)
     db.flush()
     record_event(db, abstract, user.id, "Черновик создан")
@@ -88,7 +98,7 @@ def update_abstract(
     user: User = Depends(require_author),
 ):
     abstract = get_own_draft(db, abstract_id, user)
-    changes = data.model_dump(exclude_unset=True)
+    changes = submission_fields(data, partial=True)
     check_section(db, changes.get("section_id"))
     for field, value in changes.items():
         setattr(abstract, field, value)
@@ -96,6 +106,19 @@ def update_abstract(
     db.commit()
     db.refresh(abstract)
     return abstract
+
+
+@router.delete("/{abstract_id}", status_code=204)
+def delete_draft(abstract_id: int, db: Session = Depends(get_db), user: User = Depends(require_author)):
+    abstract = get_own_draft(db, abstract_id, user)
+    paths = [UPLOAD_DIR / Path(version.file_url).name for version in abstract.versions]
+    for version in list(abstract.versions):
+        db.delete(version)
+    db.query(AbstractEvent).filter(AbstractEvent.abstract_id == abstract.id).delete()
+    db.delete(abstract)
+    db.commit()
+    for path in paths:
+        path.unlink(missing_ok=True)
 
 
 @router.post("/{abstract_id}/submit", response_model=AbstractResponse)
@@ -188,7 +211,7 @@ def upload_version(
     return version
 
 
-@router.get("/{abstract_id}/versions", response_model=list[VersionResponse])
+@router.get("/{abstract_id}/versions", response_model=list[VersionDetail])
 def list_versions(
     abstract_id: int,
     db: Session = Depends(get_db),
