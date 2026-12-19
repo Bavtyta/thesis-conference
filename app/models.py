@@ -182,7 +182,7 @@ class Notification(Base):
     recipient_email: Mapped[str] = mapped_column(String(255))
     subject: Mapped[str] = mapped_column(String(200))
     message: Mapped[str] = mapped_column(Text)
-    status_filter: Mapped[str | None] = mapped_column(String(20))
+    status_filter: Mapped[str | None] = mapped_column(String(200))
     delivery_status: Mapped[str] = mapped_column(
         String(20), server_default="pending"
     )
