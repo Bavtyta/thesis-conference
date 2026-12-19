@@ -128,6 +128,8 @@ def upload_version(
     abstract = get_own_abstract(db, abstract_id, user, lock=True)
     if abstract.status not in ("draft", "revision"):
         raise HTTPException(409, "Загрузка доступна только для черновика или доработки")
+    if abstract.status == "revision" and not (change_description or "").strip():
+        raise HTTPException(400, "Укажите описание изменений")
 
     original_name = Path(file.filename or "").name
     file_format = Path(original_name).suffix.lower().lstrip(".")
@@ -169,3 +171,17 @@ def upload_version(
         raise
     db.refresh(version)
     return version
+
+
+@router.get("/{abstract_id}/versions", response_model=list[VersionResponse])
+def list_versions(
+    abstract_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    abstract = get_own_abstract(db, abstract_id, user)
+    return db.scalars(
+        select(AbstractVersion)
+        .where(AbstractVersion.abstract_id == abstract.id)
+        .order_by(AbstractVersion.version_number)
+    ).all()
