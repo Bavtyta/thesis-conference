@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -59,6 +60,8 @@ class Abstract(Base):
     title: Mapped[str | None] = mapped_column(String(300))
     authors: Mapped[str | None] = mapped_column(Text)
     affiliation: Mapped[str | None] = mapped_column(String(255))
+    authors_data: Mapped[list[dict[str, str]] | None] = mapped_column(JSON)
+    contact_email: Mapped[str | None] = mapped_column(String(255))
     annotation: Mapped[str | None] = mapped_column(String(600))
     status: Mapped[str] = mapped_column(String(20), server_default="draft")
     created_at: Mapped[datetime] = mapped_column(

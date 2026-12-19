@@ -39,7 +39,7 @@ def detail(db: Session, abstract: Abstract) -> AbstractDetail:
     return AbstractDetail(
         **AbstractResponse.model_validate(abstract).model_dump(),
         section_title=abstract.section.title if abstract.section else None,
-        owner_name=abstract.uploader.full_name, contact_email=abstract.uploader.email,
+        owner_name=abstract.uploader.full_name, contact_email=abstract.contact_email or abstract.uploader.email,
         versions=[VersionDetail.model_validate(v) for v in abstract.versions],
         events=[EventResponse.model_validate(e) for e in events], reviews=reviews,
     )
@@ -83,6 +83,6 @@ def decide(abstract_id: int, data: DecisionInput, db: Session = Depends(get_db),
     version.decided_at = datetime.now(timezone.utc)
     version.revision_deadline = data.revision_deadline if data.decision == "revision" else None
     db.commit()
-    notify_author(db, abstract.uploader_id, abstract.uploader.email,
+    notify_author(db, abstract.uploader_id, abstract.contact_email or abstract.uploader.email,
                   "Решение по заявке", f"Заявка «{abstract.title}»: {data.decision}.\n{data.comment}")
     return detail(db, abstract)

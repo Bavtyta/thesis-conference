@@ -1,6 +1,11 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class AuthorData(BaseModel):
+    name: str = Field(min_length=1, max_length=150)
+    organization: str = Field(min_length=1, max_length=255)
 
 
 class AbstractData(BaseModel):
@@ -11,6 +16,8 @@ class AbstractData(BaseModel):
     authors: str | None = None
     affiliation: str | None = Field(default=None, max_length=255)
     annotation: str | None = Field(default=None, max_length=600)
+    authors_data: list[AuthorData] | None = None
+    contact_email: EmailStr | None = None
 
 
 class AbstractResponse(AbstractData):
