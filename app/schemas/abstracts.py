@@ -44,3 +44,32 @@ class EventResponse(BaseModel):
     title: str
     detail: str | None
     created_at: datetime
+
+
+class VersionDetail(VersionResponse):
+    organizer_decision: str | None
+    organizer_comment: str | None
+    revision_deadline: datetime | None
+    decided_at: datetime | None
+
+
+class ReviewDetail(BaseModel):
+    id: int
+    reviewer_id: int
+    reviewer_name: str
+    version_number: int
+    stage_number: int
+    due_at: datetime | None
+    status: str
+    decision: str | None
+    comments: list[str] | None
+    reviewed_at: datetime | None
+
+
+class AbstractDetail(AbstractResponse):
+    section_title: str | None
+    owner_name: str
+    contact_email: str
+    versions: list[VersionDetail]
+    events: list[EventResponse]
+    reviews: list[ReviewDetail]
