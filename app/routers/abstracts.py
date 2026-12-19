@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -6,8 +7,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, require_role
-from app.models import Abstract, AbstractVersion, Section, User
-from app.schemas.abstracts import AbstractData, AbstractResponse, VersionResponse
+from app.models import Abstract, AbstractEvent, AbstractVersion, Section, User
+from app.schemas.abstracts import AbstractData, AbstractResponse, EventResponse, VersionResponse
+from app.submission_workflow import record_event, transition
 
 router = APIRouter(prefix="/abstracts", tags=["abstracts"])
 require_author = require_role("participant")
@@ -53,6 +55,8 @@ def create_abstract(
     check_section(db, data.section_id)
     abstract = Abstract(uploader_id=user.id, **data.model_dump())
     db.add(abstract)
+    db.flush()
+    record_event(db, abstract, user.id, "Черновик создан")
     db.commit()
     db.refresh(abstract)
     return abstract
@@ -108,9 +112,9 @@ def submit_abstract(
     ]
     if missing:
         raise HTTPException(400, f"Не заполнены поля: {', '.join(missing)}")
-    abstract.status = "submitted"
-    abstract.submitted_at = func.now()
-    abstract.updated_at = func.now()
+    if not abstract.versions:
+        raise HTTPException(400, "Загрузите файл тезисов")
+    transition(db, abstract, "submitted", user.id)
     db.commit()
     db.refresh(abstract)
     return abstract
@@ -149,6 +153,15 @@ def upload_version(
             AbstractVersion.abstract_id == abstract.id
         )
     )
+    if abstract.status == "revision":
+        previous = db.scalar(
+            select(AbstractVersion).where(
+                AbstractVersion.abstract_id == abstract.id,
+                AbstractVersion.version_number == last_number,
+            )
+        )
+        if previous and previous.revision_deadline and datetime.now(timezone.utc) > previous.revision_deadline:
+            raise HTTPException(409, "Срок доработки истёк")
     stored_name = f"{uuid.uuid4().hex}.{file_format}"
     path = UPLOAD_DIR / stored_name
     UPLOAD_DIR.mkdir(exist_ok=True)
@@ -164,6 +177,8 @@ def upload_version(
         change_description=change_description,
     )
     db.add(version)
+    if abstract.status == "revision":
+        transition(db, abstract, "submitted", user.id, change_description)
     try:
         db.commit()
     except Exception:
@@ -184,4 +199,18 @@ def list_versions(
         select(AbstractVersion)
         .where(AbstractVersion.abstract_id == abstract.id)
         .order_by(AbstractVersion.version_number)
+    ).all()
+
+
+@router.get("/{abstract_id}/events", response_model=list[EventResponse])
+def list_events(
+    abstract_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    abstract = get_own_abstract(db, abstract_id, user)
+    return db.scalars(
+        select(AbstractEvent)
+        .where(AbstractEvent.abstract_id == abstract.id)
+        .order_by(AbstractEvent.created_at, AbstractEvent.id)
     ).all()
