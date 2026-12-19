@@ -3,10 +3,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_current_user, get_db, require_role
+from app.mail import notify_author
 from app.models import Abstract, AbstractEvent, AbstractVersion, Section, User
 from app.schemas.abstracts import AbstractData, AbstractResponse, EventResponse, VersionDetail, VersionResponse
 from app.submission_workflow import record_event, transition
@@ -135,10 +137,19 @@ def submit_abstract(
     ]
     if missing:
         raise HTTPException(400, f"Не заполнены поля: {', '.join(missing)}")
+    if abstract.authors_data is not None and (
+        not abstract.contact_email or any(
+            not author["name"].strip() or not author["organization"].strip()
+            for author in abstract.authors_data
+        )
+    ):
+        raise HTTPException(400, "Заполните сведения об авторах и контактный email")
     if not abstract.versions:
         raise HTTPException(400, "Загрузите файл тезисов")
     transition(db, abstract, "submitted", user.id)
     db.commit()
+    notify_author(db, user.id, abstract.contact_email or user.email,
+                  "Заявка получена", abstract.title or "")
     db.refresh(abstract)
     return abstract
 
@@ -190,17 +201,29 @@ def upload_version(
     UPLOAD_DIR.mkdir(exist_ok=True)
     path.write_bytes(content)
 
-    version = AbstractVersion(
-        abstract_id=abstract.id,
-        version_number=(last_number or 0) + 1,
-        file_name=original_name,
-        file_url=f"uploads/{stored_name}",
-        file_format=file_format,
-        file_size=len(content),
-        change_description=change_description,
-    )
-    db.add(version)
-    if abstract.status == "revision":
+    previous_path = None
+    version = abstract.versions[-1] if abstract.status == "draft" and abstract.versions else None
+    if version:
+        previous_path = UPLOAD_DIR / Path(version.file_url).name
+        version.file_name = original_name
+        version.file_url = f"uploads/{stored_name}"
+        version.file_format = file_format
+        version.file_size = len(content)
+        version.change_description = change_description or "Первоначальная версия"
+        version.uploaded_at = func.now()
+    else:
+        version = AbstractVersion(
+            abstract_id=abstract.id,
+            version_number=(last_number or 0) + 1,
+            file_name=original_name,
+            file_url=f"uploads/{stored_name}",
+            file_format=file_format,
+            file_size=len(content),
+            change_description=change_description or "Первоначальная версия",
+        )
+        db.add(version)
+    is_revision = abstract.status == "revision"
+    if is_revision:
         transition(db, abstract, "submitted", user.id, change_description)
     try:
         db.commit()
@@ -208,6 +231,11 @@ def upload_version(
         path.unlink(missing_ok=True)
         raise
     db.refresh(version)
+    if previous_path:
+        previous_path.unlink(missing_ok=True)
+    if is_revision:
+        notify_author(db, user.id, abstract.contact_email or user.email,
+                      f"Получена версия v{version.version_number}", change_description or "")
     return version
 
 
@@ -237,3 +265,37 @@ def list_events(
         .where(AbstractEvent.abstract_id == abstract.id)
         .order_by(AbstractEvent.created_at, AbstractEvent.id)
     ).all()
+
+
+@router.get("/{abstract_id}/versions/{number}/file", response_class=FileResponse)
+def version_file(abstract_id: int, number: int, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    version = db.scalar(select(AbstractVersion).where(
+        AbstractVersion.abstract_id == abstract_id,
+        AbstractVersion.version_number == number,
+    ))
+    if not version:
+        raise HTTPException(404, "Файл не найден")
+    allowed = user.role == "organizer" or version.abstract.uploader_id == user.id
+    if user.role == "reviewer":
+        allowed = any(review.reviewer_id == user.id for review in version.reviews)
+    path = UPLOAD_DIR / Path(version.file_url).name
+    if not allowed or not path.is_file():
+        raise HTTPException(404, "Файл не найден")
+    return FileResponse(path, filename=version.file_name, media_type="application/octet-stream",
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/{abstract_id}/feedback")
+def version_feedback(abstract_id: int, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    abstract = get_own_abstract(db, abstract_id, user)
+    return {
+        "comments": {version.version_number: [
+            comment for review in version.reviews if review.status == "completed"
+            for comment in (review.comments or [])
+        ] for version in abstract.versions if version.organizer_decision},
+        "awaiting_decision": bool(abstract.status == "under_review" and abstract.versions
+            and abstract.versions[-1].reviews
+            and all(review.status == "completed" for review in abstract.versions[-1].reviews)),
+    }

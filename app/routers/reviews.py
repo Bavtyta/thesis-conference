@@ -5,7 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.deps import get_db, require_role
-from app.models import AbstractVersion, Review, User
+from app.mail import notify_author
+from app.models import Abstract, AbstractVersion, Review, User
 from app.schemas.reviews import ReviewDraftInput, ReviewQueueItem, ReviewRecord, ReviewSubmitInput
 from app.submission_workflow import record_event
 
@@ -47,6 +48,14 @@ def queue_item(db: Session, review: Review) -> ReviewQueueItem:
 
 
 def own_review(db: Session, review_id: int, user_id: int) -> Review:
+    abstract_id = db.scalar(
+        select(AbstractVersion.abstract_id).join(Review).where(
+            Review.id == review_id, Review.reviewer_id == user_id,
+        )
+    )
+    if abstract_id is None:
+        raise HTTPException(404, "Назначение не найдено")
+    db.scalar(select(Abstract.id).where(Abstract.id == abstract_id).with_for_update())
     review = db.scalar(select(Review).where(
         Review.id == review_id, Review.reviewer_id == user_id,
     ).with_for_update())
@@ -83,6 +92,9 @@ def submit_review(review_id: int, data: ReviewSubmitInput, db: Session = Depends
     review.status = "completed"
     review.reviewed_at = datetime.now(timezone.utc)
     review.draft_decision = review.draft_comments = review.draft_updated_at = None
-    record_event(db, review.version.abstract, user.id, "Рецензия отправлена")
+    abstract = review.version.abstract
+    record_event(db, abstract, user.id, "Рецензия отправлена")
     db.commit()
+    notify_author(db, abstract.uploader_id, abstract.contact_email or abstract.uploader.email,
+                  "Получено заключение по заявке", abstract.title or "")
     return queue_item(db, review)

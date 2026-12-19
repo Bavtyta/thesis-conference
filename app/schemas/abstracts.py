@@ -4,8 +4,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class AuthorData(BaseModel):
-    name: str = Field(min_length=1, max_length=150)
-    organization: str = Field(min_length=1, max_length=255)
+    name: str = Field(max_length=150)
+    organization: str = Field(max_length=255)
 
 
 class AbstractData(BaseModel):
