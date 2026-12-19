@@ -36,3 +36,11 @@ class VersionResponse(BaseModel):
     file_size: int
     change_description: str | None
     uploaded_at: datetime
+
+
+class EventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    title: str
+    detail: str | None
+    created_at: datetime

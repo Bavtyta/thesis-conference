@@ -200,3 +200,16 @@ class Notification(Base):
             name="ck_notifications_delivery_status",
         ),
     )
+
+
+class AbstractEvent(Base):
+    __tablename__ = "abstract_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    abstract_id: Mapped[int] = mapped_column(ForeignKey("abstracts.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
