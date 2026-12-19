@@ -7,21 +7,17 @@ import { AuthPage, RoleGuard } from "./auth/AuthPages";
 import { ParticipantApp } from "./participant/ParticipantApp";
 import { ReviewerApp } from "./reviews/ReviewerApp";
 import { OrganizerApp } from "./admin/OrganizerApp";
-import {
-  readPublicOverrides,
-  readPublicReports,
-  type PublicReport,
-} from "./submissions/demoSharedState";
+import { useQuery } from "@tanstack/react-query";
+import { apiJson, type RegistrySection } from "./api";
 
 type Section = "Информатика" | "Инженерия" | "Экономика" | "Экология";
 type Report = {
   id: number;
-  section: Section;
+  section: string;
   title: string;
   authors: string;
   affiliation: string;
   abstract: string;
-  submissionId?: string;
 };
 
 const sections: { title: Section; description: string }[] = [
@@ -42,46 +38,6 @@ const sections: { title: Section; description: string }[] = [
     description: "Сохранение окружающей среды и устойчивое развитие",
   },
 ];
-const reports: Report[] = [
-  {
-    id: 1,
-    section: "Информатика",
-    title: "Распознавание рукописных формул на фотографиях",
-    authors: "Мария Петрова, Олег Сидоров",
-    affiliation: "Название университета",
-    abstract:
-      "В работе рассматривается распознавание математических формул, написанных от руки. Сравниваются несколько моделей машинного обучения и оценивается их точность.",
-  },
-  {
-    id: 2,
-    submissionId: "demo-accepted",
-    section: "Информатика",
-    title: "Умное расписание занятий на основе пожеланий студентов",
-    authors: "Иван Иванов",
-    affiliation: "Название университета",
-    abstract:
-      "Предложен подход к составлению учебного расписания с учётом пожеланий студентов и ограничений преподавателей.",
-  },
-  {
-    id: 3,
-    section: "Экология",
-    title: "Раздельный сбор отходов в университетском кампусе",
-    authors: "Пётр Кузнецов, Ольга Орлова",
-    affiliation: "Название института",
-    abstract:
-      "Исследуются способы организации раздельного сбора отходов и вовлечения студентов в экологические инициативы.",
-  },
-  {
-    id: 4,
-    section: "Экология",
-    title: "Очистка городских водоёмов с помощью растений",
-    authors: "Елена Волкова",
-    affiliation: "Название университета",
-    abstract:
-      "Рассматривается применение водных растений для улучшения состояния городских водоёмов.",
-  },
-];
-
 function Header({ active }: { active?: string }) {
   const { user, logout } = useAuth();
   return (
@@ -353,35 +309,20 @@ function Home() {
 
 function Registry() {
   const [query, setQuery] = useState("");
-  const [section, setSection] = useState<Section | "Все секции">("Все секции");
-  const [expanded, setExpanded] = useState<number | null>(1);
-  const [dynamicReports, setDynamicReports] = useState<PublicReport[]>(() =>
-    readPublicReports(),
+  const [section, setSection] = useState("Все секции");
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const registry = useQuery({
+    queryKey: ["registry"],
+    queryFn: () => apiJson<RegistrySection[]>("/registry"),
+  });
+  const registrySections = registry.data ?? [];
+  const visibleReports: Report[] = registrySections.flatMap((group) =>
+    group.reports.map((report) => ({
+      ...report,
+      section: group.title,
+      abstract: report.annotation,
+    })),
   );
-  const [overriddenIds, setOverriddenIds] = useState<string[]>(() =>
-    readPublicOverrides(),
-  );
-  useEffect(() => {
-    const refresh = () => {
-      setDynamicReports(readPublicReports());
-      setOverriddenIds(readPublicOverrides());
-    };
-    window.addEventListener("conference-demo-state-changed", refresh);
-    window.addEventListener("storage", refresh);
-    return () => {
-      window.removeEventListener("conference-demo-state-changed", refresh);
-      window.removeEventListener("storage", refresh);
-    };
-  }, []);
-  const visibleReports: Report[] = [
-    ...reports.filter(
-      (report) =>
-        (!report.submissionId ||
-          !overriddenIds.includes(report.submissionId)) &&
-        !dynamicReports.some((entry) => entry.title === report.title),
-    ),
-    ...dynamicReports,
-  ];
   const filtered = visibleReports.filter(
     (r) =>
       (section === "Все секции" || r.section === section) &&
@@ -389,12 +330,12 @@ function Registry() {
         .toLocaleLowerCase("ru")
         .includes(query.trim().toLocaleLowerCase("ru")),
   );
-  const groups = sections
-    .map((s) => ({
-      ...s,
-      items: filtered.filter((r) => r.section === s.title),
+  const groups = registrySections
+    .map((group) => ({
+      title: group.title,
+      items: filtered.filter((r) => r.section === group.title),
     }))
-    .filter((g) => g.items.length);
+    .filter((group) => group.items.length);
   return (
     <>
       <Header active="reports" />
@@ -426,7 +367,7 @@ function Registry() {
             >
               Все секции <span>{visibleReports.length}</span>
             </button>
-            {sections.map((s) => (
+            {registrySections.map((s) => (
               <button
                 key={s.title}
                 className={section === s.title ? "selected" : ""}
@@ -440,7 +381,11 @@ function Registry() {
             ))}
           </aside>
           <div className="groups">
-            {groups.length ? (
+            {registry.isPending ? (
+              <p role="status">Загрузка реестра…</p>
+            ) : registry.isError ? (
+              <p role="alert">{registry.error.message}</p>
+            ) : groups.length ? (
               groups.map((g) => (
                 <section key={g.title} className="group">
                   <h2>{g.title}</h2>
