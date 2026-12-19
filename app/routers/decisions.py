@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.deps import get_db, require_role
+from app.mail import notify_author
 from app.models import Abstract, AbstractEvent, AbstractVersion, User
 from app.schemas.abstracts import AbstractDetail, AbstractResponse, ReviewDetail, VersionDetail, EventResponse
 from app.schemas.reviews import Decision
@@ -82,4 +83,6 @@ def decide(abstract_id: int, data: DecisionInput, db: Session = Depends(get_db),
     version.decided_at = datetime.now(timezone.utc)
     version.revision_deadline = data.revision_deadline if data.decision == "revision" else None
     db.commit()
+    notify_author(db, abstract.uploader_id, abstract.uploader.email,
+                  "Решение по заявке", f"Заявка «{abstract.title}»: {data.decision}.\n{data.comment}")
     return detail(db, abstract)
