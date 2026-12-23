@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -59,6 +60,8 @@ class Abstract(Base):
     title: Mapped[str | None] = mapped_column(String(300))
     authors: Mapped[str | None] = mapped_column(Text)
     affiliation: Mapped[str | None] = mapped_column(String(255))
+    authors_data: Mapped[list[dict[str, str]] | None] = mapped_column(JSON)
+    contact_email: Mapped[str | None] = mapped_column(String(255))
     annotation: Mapped[str | None] = mapped_column(String(600))
     status: Mapped[str] = mapped_column(String(20), server_default="draft")
     created_at: Mapped[datetime] = mapped_column(
@@ -145,6 +148,10 @@ class Review(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft_decision: Mapped[str | None] = mapped_column(String(20))
+    draft_comments: Mapped[str | None] = mapped_column(Text)
+    draft_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     version: Mapped[AbstractVersion] = relationship(back_populates="reviews")
     reviewer: Mapped[User] = relationship(foreign_keys=[reviewer_id])
@@ -178,7 +185,7 @@ class Notification(Base):
     recipient_email: Mapped[str] = mapped_column(String(255))
     subject: Mapped[str] = mapped_column(String(200))
     message: Mapped[str] = mapped_column(Text)
-    status_filter: Mapped[str | None] = mapped_column(String(20))
+    status_filter: Mapped[str | None] = mapped_column(String(200))
     delivery_status: Mapped[str] = mapped_column(
         String(20), server_default="pending"
     )
@@ -199,4 +206,17 @@ class Notification(Base):
             "delivery_status IN ('pending', 'sent', 'failed')",
             name="ck_notifications_delivery_status",
         ),
+    )
+
+
+class AbstractEvent(Base):
+    __tablename__ = "abstract_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    abstract_id: Mapped[int] = mapped_column(ForeignKey("abstracts.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )

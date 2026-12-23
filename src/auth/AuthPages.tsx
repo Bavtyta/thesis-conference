@@ -1,4 +1,4 @@
-import { rolePages } from "./rolePages";
+﻿import { rolePages } from "./rolePages";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "./useAuth";
@@ -130,16 +130,12 @@ export function AuthPage({ registration = false }: { registration?: boolean }) {
                   </label>
                 )}
                 <label>
-                  {registration ? "Email" : "Email или логин"}
+                  Email
                   <input
                     name="email"
-                    type={registration ? "email" : "text"}
+                    type="email"
                     autoComplete="username"
-                    placeholder={
-                      registration
-                        ? "name@example.com"
-                        : "name@example.com или reviewer"
-                    }
+                    placeholder="name@example.com"
                     required
                     maxLength={254}
                   />
@@ -157,7 +153,7 @@ export function AuthPage({ registration = false }: { registration?: boolean }) {
                     }
                     required
                     minLength={registration ? 8 : 1}
-                    maxLength={128}
+                    maxLength={72}
                   />
                 </label>
                 {registration && (
@@ -169,7 +165,7 @@ export function AuthPage({ registration = false }: { registration?: boolean }) {
                       autoComplete="new-password"
                       placeholder="Введите пароль ещё раз"
                       required
-                      maxLength={128}
+                      maxLength={72}
                     />
                   </label>
                 )}

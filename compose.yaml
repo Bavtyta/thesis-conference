@@ -1,0 +1,71 @@
+﻿x-backend-build: &backend-build
+  context: .
+  target: migrate
+
+x-db-environment: &db-environment
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:-thesis_conference}
+  DB_USER: ${DB_USER:-postgres}
+  DB_PASSWORD: &db-password ${DB_PASSWORD:-conference-local}
+
+services:
+  web:
+    build:
+      context: .
+      target: web
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ${DB_NAME:-thesis_conference}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: *db-password
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: *backend-build
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *db-environment
+
+  api:
+    build: *backend-build
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *db-environment
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-conference@example.org}
+      SMTP_SECURITY: ${SMTP_SECURITY:-none}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - uploads:/workspace/uploads
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
+volumes:
+  pgdata:
+  uploads:

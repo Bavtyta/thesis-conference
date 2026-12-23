@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+﻿import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Link,
   Navigate,
@@ -9,7 +9,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { demoOrganizerService } from "./demoOrganizerService";
+import { fileLink, organizerApi } from "../conferenceApi";
 import { MailPage } from "./MailPage";
 import type {
   DecisionInput,
@@ -95,7 +95,7 @@ export function OrganizerApp() {
 
   useEffect(() => {
     let active = true;
-    void demoOrganizerService
+    void organizerApi
       .list()
       .then((next) => {
         if (active) setItems(next);
@@ -193,9 +193,6 @@ function OrganizerQueue({ items }: { items: OrganizerSubmission[] }) {
     <>
       <div className="organizer-title-row">
         <div>
-          <span className="organizer-eyebrow">
-            Демонстрационное управление циклом
-          </span>
           <h1>Заявки</h1>
         </div>
         <span className="organizer-total">{items.length} всего</span>
@@ -296,10 +293,11 @@ function OrganizerQueue({ items }: { items: OrganizerSubmission[] }) {
               }}
             >
               <option value="all">Все секции</option>
-              <option>Информатика</option>
-              <option>Инженерия</option>
-              <option>Экономика</option>
-              <option>Экология</option>
+              {[...new Set(items.map((item) => item.section).filter(Boolean))]
+                .sort()
+                .map((section) => (
+                  <option key={section}>{section}</option>
+                ))}
             </select>
           </label>
         </div>
@@ -485,7 +483,12 @@ function OrganizerDetail({
                       <strong>Версия v{version.number}</strong>
                       <time>{formattedDate(version.uploadedAt)}</time>
                     </div>
-                    <span className="organizer-file">▤ {version.fileName}</span>
+                    <a
+                      className="organizer-file"
+                      href={fileLink(item.id, version.number)}
+                    >
+                      ▤ {version.fileName}
+                    </a>
                     <p>{version.changeDescription}</p>
                     {version.comments.length > 0 && (
                       <ul>
@@ -581,7 +584,11 @@ function OrganizerDetail({
                 }
                 onClick={() => setAssignmentOpen(true)}
               >
-                {item.reviewers.length ? "Изменить" : "Назначить"}
+                {item.reviewers.some(
+                  (reviewer) => reviewer.version === latest?.number,
+                )
+                  ? "Изменить"
+                  : "Назначить"}
               </button>
             </div>
             {item.reviewers.length ? (
@@ -612,7 +619,7 @@ function OrganizerDetail({
                 {item.organizerDecision.correctionDeadline && (
                   <span>
                     Срок исправлений:{" "}
-                    {item.organizerDecision.correctionDeadline}
+                    {formattedDate(item.organizerDecision.correctionDeadline)}
                   </span>
                 )}
                 <small>
@@ -620,8 +627,7 @@ function OrganizerDetail({
                   {formattedDate(item.organizerDecision.decidedAt)}
                 </small>
               </div>
-            ) : item.status === "in_review" ||
-              item.status === "awaiting_decision" ? (
+            ) : item.status === "awaiting_decision" ? (
               <>
                 <p className="organizer-muted">
                   Заключения рецензентов — рекомендации. Итоговый вердикт
@@ -706,7 +712,7 @@ function AssignReviewersDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    void demoOrganizerService.reviewers().then(setDirectory);
+    void organizerApi.reviewers().then(setDirectory);
   }, []);
   const visible = directory.filter((reviewer) =>
     `${reviewer.name} ${reviewer.sections.join(" ")}`
@@ -734,7 +740,7 @@ function AssignReviewersDialog({
     setBusy(true);
     setError("");
     try {
-      const next = await demoOrganizerService.assignReviewers(
+      const next = await organizerApi.assignReviewers(
         item.id,
         version,
         selected,
@@ -854,7 +860,7 @@ function DecisionDialog({
 }) {
   const [status, setStatus] = useState<DecisionInput["status"] | "">("");
   const [comment, setComment] = useState("");
-  const [correctionDate, setCorrectionDate] = useState("2026-12-10");
+  const [correctionDate, setCorrectionDate] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -876,13 +882,9 @@ function DecisionDialog({
     try {
       const correctionDeadline =
         status === "revision_required"
-          ? new Date(`${correctionDate}T23:59:00`).toLocaleDateString("ru-RU", {
-              day: "numeric",
-              month: "long",
-              year: "numeric",
-            })
+          ? new Date(`${correctionDate}T23:59:59`).toISOString()
           : undefined;
-      const next = await demoOrganizerService.decide(item.id, {
+      const next = await organizerApi.decide(item.id, {
         version,
         status,
         comment,
